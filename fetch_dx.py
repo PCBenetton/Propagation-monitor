@@ -2,16 +2,21 @@ import json
 import os
 import re
 import socket
+import threading
 import time
 import urllib.request
 from datetime import datetime, timezone
 
 CALLSIGN = "PP2PB"
-RBN_HOST = "telnet.reversebeacon.net"
-RBN_PORT = 7000       # 7000 = CW/RTTY/PSK | mude para 7001 se quiser FT8/FT4
-LISTEN_SECONDS = 45   # Tempo escutando a RBN a cada execução
-WINDOW_SECONDS = 3600 # Janela de 60 minutos
+LISTEN_SECONDS = 45    # Tempo coletando spots a cada execução
+WINDOW_SECONDS = 3600  # Janela de 60 minutos
 OUT_FILE = "dados.json"
+
+SOURCES = [
+    ("rbn_cw", "telnet.reversebeacon.net", 7000, "CW"),
+    ("rbn_ft", "telnet.reversebeacon.net", 7001, "FT"),
+    ("dxc_ssb", "dxc.ve7cc.net", 23, "AUTO"),
+]
 
 SA_PREFIXES = ("PY", "PP", "PQ", "PR", "PS", "PT", "PU", "PV", "PW", "PX",
                "LU", "LW", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9",
@@ -37,7 +42,7 @@ AF_PREFIXES = ("ZS", "ZR", "ZT", "ZU", "CN", "7X", "3V", "TS", "SU", "5N", "6W",
 
 OC_PREFIXES = ("VK", "ZL", "ZM", "P2", "3D2", "FK", "FO", "KH", "NH", "WH", "AH", "YJ", "H4", "5W", "A3", "E5", "E6", "V6", "V7", "V8")
 
-SPOT_RE = re.compile(r"^DX de\s+([A-Z0-9/\-#]+):\s+([0-9.]+)\s+([A-Z0-9/]+)\s+([A-Z0-9\-]+)")
+SPOT_RE = re.compile(r"^DX de\s+([A-Z0-9/\-#]+):\s+([0-9.]+)\s+([A-Z0-9/]+)\s+(.*)$")
 
 def call_to_continent(call):
     call = call.upper().strip()
@@ -63,6 +68,24 @@ def freq_to_band(freq_khz):
     if 28000 <= f <= 29700: return "10"
     if 50000 <= f <= 54000: return "6"
     return None
+
+def classify_mode(freq_khz, rest_text, default_mode):
+    t = rest_text.upper()
+    if "FT8" in t or "FT4" in t or "JS8" in t:
+        return "FT"
+    if "SSB" in t or "USB" in t or "LSB" in t or "PH" in t:
+        return "SSB"
+    if "CW" in t:
+        return "CW"
+    if default_mode in ("CW", "FT"):
+        return default_mode
+    # Classificação por segmento de frequência para DX Cluster
+    f = float(freq_khz)
+    if (1840 <= f <= 1844) or (3573 <= f <= 3578) or (7074 <= f <= 7079) or (10136 <= f <= 10142) or (14074 <= f <= 14084) or (18100 <= f <= 18108) or (21074 <= f <= 21144) or (24915 <= f <= 24922) or (28074 <= f <= 28184) or (50313 <= f <= 50325):
+        return "FT"
+    if (1844 < f <= 2000) or (3600 <= f <= 4000) or (7125 <= f <= 7300) or (14150 <= f <= 14350) or (18110 <= f <= 18168) or (21200 <= f <= 21450) or (24930 <= f <= 24990) or (28300 <= f <= 29700) or (50100 <= f <= 50300):
+        return "SSB"
+    return "CW"
 
 def fetch_json(url):
     req = urllib.request.Request(url, headers={"User-Agent": "DX-Monitor-PP2PB"})
@@ -91,12 +114,11 @@ def get_solar():
         pass
     return solar
 
-def collect_rbn_spots():
-    new_spots = []
-    now = time.time()
+def worker(name, host, port, default_mode, out_list, lock):
+    now = int(time.time())
     try:
-        s = socket.create_connection((RBN_HOST, RBN_PORT), timeout=15)
-        s.settimeout(5)
+        s = socket.create_connection((host, port), timeout=15)
+        s.settimeout(4)
         time.sleep(1)
         s.sendall((CALLSIGN + "\r\n").encode("ascii"))
         buf = ""
@@ -112,7 +134,7 @@ def collect_rbn_spots():
                     m = SPOT_RE.match(line.strip())
                     if not m:
                         continue
-                    spotter, freq, dx_call, mode = m.groups()
+                    spotter, freq, dx_call, rest = m.groups()
                     spotter = spotter.replace("-#", "").replace("-", "")
                     band = freq_to_band(freq)
                     if not band:
@@ -122,13 +144,23 @@ def collect_rbn_spots():
                     if c_s == "SA" or c_d == "SA":
                         other = c_d if c_s == "SA" else c_s
                         if other:
-                            new_spots.append({"ts": int(now), "band": band, "cont": other})
+                            mode = classify_mode(freq, rest, default_mode)
+                            with lock:
+                                out_list.append({"ts": now, "band": band, "cont": other, "mode": mode})
             except socket.timeout:
                 continue
         s.close()
     except Exception as e:
-        print(f"Aviso RBN: {e}")
-    return new_spots
+        print(f"Aviso {name}: {e}")
+
+def build_matrix(spots, mode_filter=None):
+    mat = {}
+    for sp in spots:
+        if mode_filter and sp.get("mode") != mode_filter:
+            continue
+        key = f"{sp['band']}_{sp['cont']}"
+        mat[key] = mat.get(key, 0) + 1
+    return mat
 
 def main():
     existing_spots = []
@@ -143,13 +175,28 @@ def main():
             pass
 
     cutoff = int(time.time()) - WINDOW_SECONDS
-    spots = [sp for sp in existing_spots if sp.get("ts", 0) >= cutoff]
-    spots.extend(collect_rbn_spots())
+    spots = [sp for sp in existing_spots if sp.get("ts", 0) >= cutoff and sp.get("mode")]
 
-    matrix = {}
-    for sp in spots:
-        key = f"{sp['band']}_{sp['cont']}"
-        matrix[key] = matrix.get(key, 0) + 1
+    new_spots = []
+    lock = threading.Lock()
+    threads = [threading.Thread(target=worker, args=(n, h, p, dm, new_spots, lock)) for n, h, p, dm in SOURCES]
+    for t in threads: t.start()
+    for t in threads: t.join()
+
+    spots.extend(new_spots)
+
+    matrices = {
+        "ALL": build_matrix(spots),
+        "CW": build_matrix(spots, "CW"),
+        "FT": build_matrix(spots, "FT"),
+        "SSB": build_matrix(spots, "SSB"),
+    }
+    counts_by_mode = {
+        "ALL": len(spots),
+        "CW": sum(1 for s in spots if s.get("mode") == "CW"),
+        "FT": sum(1 for s in spots if s.get("mode") == "FT"),
+        "SSB": sum(1 for s in spots if s.get("mode") == "SSB"),
+    }
 
     solar = get_solar()
     for k, v in old_solar.items():
@@ -160,13 +207,15 @@ def main():
         "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "solar": solar,
         "total_spots": len(spots),
-        "matrix": matrix,
-        "spots": spots[-3000:],
+        "counts_by_mode": counts_by_mode,
+        "matrix": matrices["ALL"],
+        "matrices": matrices,
+        "spots": spots[-5000:],
     }
 
     with open(OUT_FILE, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False)
-    print(f"OK: {len(spots)} spots | SFI={solar.get('sfi')} K={solar.get('k')}")
+    print(f"OK: ALL={counts_by_mode['ALL']} CW={counts_by_mode['CW']} FT={counts_by_mode['FT']} SSB={counts_by_mode['SSB']}")
 
 if __name__ == "__main__":
     main()
