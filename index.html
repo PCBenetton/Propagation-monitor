@@ -16,12 +16,8 @@
       color: #f1f5f9;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
-    .heat-cell {
-      transition: transform 0.12s ease, box-shadow 0.12s ease;
-    }
-    .heat-cell:active {
-      transform: scale(0.95);
-    }
+    .heat-cell { transition: transform 0.12s ease; }
+    .heat-cell:active { transform: scale(0.95); }
   </style>
 </head>
 <body class="flex flex-col h-[100dvh] overflow-hidden select-none">
@@ -40,15 +36,20 @@
     </button>
   </header>
 
-  <!-- Área Principal: Heatmap ocupando o espaço livre -->
+  <!-- Área Principal: Heatmap -->
   <main class="flex-1 flex flex-col px-2.5 py-2 min-h-0">
-    <div class="flex items-center justify-between mb-1.5 shrink-0">
-      <span class="text-xs font-semibold text-slate-300">América do Sul (SA) × Continentes</span>
-      <span id="spotsBadge" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-800 text-sky-300">0 spots (60m)</span>
+    <!-- Barra de seleção de modo -->
+    <div class="flex items-center justify-between gap-1.5 mb-1.5 shrink-0">
+      <div class="grid grid-cols-4 gap-1 bg-slate-900 p-0.5 rounded-lg border border-slate-800 flex-1">
+        <button data-mode="ALL" onclick="setMode('ALL')" class="mode-btn text-[11px] font-bold py-1 rounded-md bg-sky-600 text-white">Todos</button>
+        <button data-mode="CW" onclick="setMode('CW')" class="mode-btn text-[11px] font-bold py-1 rounded-md text-slate-400">CW</button>
+        <button data-mode="FT" onclick="setMode('FT')" class="mode-btn text-[11px] font-bold py-1 rounded-md text-slate-400">FT8/FT4</button>
+        <button data-mode="SSB" onclick="setMode('SSB')" class="mode-btn text-[11px] font-bold py-1 rounded-md text-slate-400">SSB</button>
+      </div>
+      <span id="spotsBadge" class="text-[10px] font-semibold px-2 py-1 rounded-lg bg-slate-800 text-sky-300 shrink-0">0 spots</span>
     </div>
 
     <div class="flex-1 bg-slate-900/70 border border-slate-800 rounded-xl p-2 flex flex-col min-h-0">
-      <!-- Cabeçalho dos continentes -->
       <div class="grid grid-cols-7 gap-1 text-center text-[11px] font-bold text-slate-400 pb-1 shrink-0">
         <div>Banda</div>
         <div>EU</div>
@@ -59,10 +60,8 @@
         <div>OC</div>
       </div>
 
-      <!-- Linhas das bandas -->
       <div id="heatmapGrid" class="flex-1 flex flex-col gap-1 min-h-0"></div>
 
-      <!-- Legenda compacta -->
       <div class="flex items-center justify-between pt-1.5 mt-1 border-t border-slate-800/80 text-[10px] text-slate-400 shrink-0">
         <span>0</span>
         <div class="flex-1 mx-2 h-1.5 rounded-full" style="background: linear-gradient(90deg, #0f172a 0%, #1d4ed8 25%, #06b6d4 50%, #22c55e 70%, #eab308 85%, #ef4444 100%);"></div>
@@ -70,17 +69,15 @@
       </div>
     </div>
 
-    <!-- Tooltip / Detalhe rápido ao tocar numa célula -->
     <div id="cellInfo" class="mt-1.5 px-2.5 py-1 rounded-lg bg-slate-900/80 border border-slate-800 text-[11px] text-slate-300 flex items-center justify-between shrink-0">
       <span>Toque em uma célula para ver detalhes</span>
-      <span id="modeInfo" class="text-slate-500">RBN • CW/Digi</span>
+      <span id="modeInfo" class="text-slate-500">SA × Mundo</span>
     </div>
   </main>
 
-  <!-- Barra inferior: Índices Solares + Resumo -->
+  <!-- Barra inferior: Índices Solares -->
   <footer class="px-2.5 pb-2.5 pt-1 shrink-0">
     <div class="bg-slate-900 border border-slate-800 rounded-xl p-2.5 grid grid-cols-4 gap-2 items-center">
-      <!-- SFI -->
       <div class="flex flex-col items-center">
         <svg viewBox="0 0 100 55" class="w-16 h-9">
           <path d="M10 50 A 40 40 0 0 1 90 50" fill="none" stroke="#1e293b" stroke-width="10" stroke-linecap="round"/>
@@ -92,7 +89,6 @@
         </div>
       </div>
 
-      <!-- K-index -->
       <div class="flex flex-col items-center">
         <svg viewBox="0 0 100 55" class="w-16 h-9">
           <path d="M10 50 A 40 40 0 0 1 90 50" fill="none" stroke="#1e293b" stroke-width="10" stroke-linecap="round"/>
@@ -104,13 +100,11 @@
         </div>
       </div>
 
-      <!-- A / SSN -->
       <div class="flex flex-col items-center justify-center border-l border-slate-800 pl-1">
         <div class="text-[11px] text-slate-400">A: <strong id="aVal" class="text-white">--</strong></div>
         <div class="text-[11px] text-slate-400 mt-0.5">SSN: <strong id="ssnVal" class="text-white">--</strong></div>
       </div>
 
-      <!-- Resumo -->
       <div class="text-[10px] leading-snug text-slate-300 border-l border-slate-800 pl-2">
         <div id="condBadge" class="font-bold text-emerald-400 mb-0.5">--</div>
         <div id="condText" class="text-slate-400 line-clamp-2">Aguardando NOAA...</div>
@@ -121,6 +115,10 @@
   <script>
     const BANDS = ["6", "10", "12", "15", "17", "20", "30", "40", "80", "160"];
     const CONTINENTS = ["EU", "NA", "SA", "AS", "AF", "OC"];
+    const MODE_LABELS = { ALL: "Todos", CW: "CW", FT: "FT8/FT4", SSB: "SSB" };
+
+    let currentMode = "ALL";
+    let lastData = null;
 
     function heatColor(count) {
       if (!count || count <= 0) return "#0f172a";
@@ -139,7 +137,26 @@
       return "#ffffff";
     }
 
-    function renderHeatmap(matrix) {
+    function setMode(mode) {
+      currentMode = mode;
+      document.querySelectorAll(".mode-btn").forEach(btn => {
+        const active = btn.dataset.mode === mode;
+        btn.className = active
+          ? "mode-btn text-[11px] font-bold py-1 rounded-md bg-sky-600 text-white"
+          : "mode-btn text-[11px] font-bold py-1 rounded-md text-slate-400";
+      });
+      if (lastData) renderCurrentMode();
+    }
+
+    function renderCurrentMode() {
+      const matrices = lastData.matrices || { ALL: lastData.matrix || {} };
+      const counts = lastData.counts_by_mode || { ALL: lastData.total_spots || 0 };
+      const matrix = matrices[currentMode] || {};
+      const total = counts[currentMode] ?? 0;
+
+      document.getElementById("spotsBadge").textContent = `${total} spots`;
+      document.getElementById("modeInfo").textContent = `${MODE_LABELS[currentMode]} • 60m`;
+
       const grid = document.getElementById("heatmapGrid");
       grid.innerHTML = "";
       BANDS.forEach(band => {
@@ -161,7 +178,7 @@
           cell.textContent = count > 0 ? count : "";
           cell.onclick = () => {
             document.getElementById("cellInfo").innerHTML =
-              `<span><strong>${band}m (SA ↔ ${cont}):</strong> ${count} spot(s) nos últimos 60 min</span><span class="text-sky-400">RBN</span>`;
+              `<span><strong>${band}m (SA ↔ ${cont}):</strong> ${count} spot(s)</span><span class="text-sky-400">${MODE_LABELS[currentMode]}</span>`;
           };
           row.appendChild(cell);
         });
@@ -172,21 +189,16 @@
     function updateSolar(solar) {
       const sfi = Number(solar.sfi ?? 0);
       const k = Number(solar.k ?? 0);
-      const a = solar.a ?? "--";
-      const ssn = solar.ssn ?? "--";
-
       document.getElementById("sfiVal").textContent = sfi ? sfi : "--";
       document.getElementById("kVal").textContent = isNaN(k) ? "--" : k.toFixed(1).replace(".0", "");
-      document.getElementById("aVal").textContent = a;
-      document.getElementById("ssnVal").textContent = ssn;
+      document.getElementById("aVal").textContent = solar.a ?? "--";
+      document.getElementById("ssnVal").textContent = solar.ssn ?? "--";
 
-      // SFI arc (60 a 250)
       const sfiNorm = Math.max(0, Math.min(1, (sfi - 60) / 190));
       const sfiArc = document.getElementById("sfiArc");
       sfiArc.setAttribute("stroke-dashoffset", String(126 * (1 - sfiNorm)));
       sfiArc.setAttribute("stroke", sfi >= 150 ? "#22c55e" : sfi >= 100 ? "#eab308" : "#ef4444");
 
-      // K arc (0 a 9)
       const kNorm = Math.max(0, Math.min(1, k / 9));
       const kArc = document.getElementById("kArc");
       kArc.setAttribute("stroke-dashoffset", String(126 * (1 - kNorm)));
@@ -219,21 +231,19 @@
       try {
         const res = await fetch(`./dados.json?t=${Date.now()}`, { cache: "no-store" });
         if (!res.ok) throw new Error("HTTP " + res.status);
-        const data = await res.json();
+        lastData = await res.json();
 
-        renderHeatmap(data.matrix || {});
-        updateSolar(data.solar || {});
+        renderCurrentMode();
+        updateSolar(lastData.solar || {});
 
-        document.getElementById("spotsBadge").textContent = `${data.total_spots || 0} spots (60m)`;
-        const dt = data.updated_at ? new Date(data.updated_at) : null;
+        const dt = lastData.updated_at ? new Date(lastData.updated_at) : null;
         document.getElementById("updatedText").textContent = dt
-          ? `Atualizado ${dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} • RBN + NOAA`
+          ? `Atualizado ${dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} • RBN + DXC + NOAA`
           : "Dados atualizados";
         document.getElementById("statusDot").className = "w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0";
       } catch (e) {
-        document.getElementById("updatedText").textContent = "Aguardando 1ª execução do GitHub Actions";
+        document.getElementById("updatedText").textContent = "Aguardando execução do GitHub Actions";
         document.getElementById("statusDot").className = "w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0";
-        renderHeatmap({});
       } finally {
         btn.textContent = "Atualizar";
       }
