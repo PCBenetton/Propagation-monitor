@@ -15,8 +15,12 @@ OUT_FILE = "dados.json"
 SOURCES = [
     ("rbn_cw", "telnet.reversebeacon.net", 7000, "CW"),
     ("rbn_ft", "telnet.reversebeacon.net", 7001, "FT"),
-    ("dxc_ssb", "dxc.ve7cc.net", 23, "AUTO"),
+    ("dxc_ve7cc", "dxc.ve7cc.net", 23, "AUTO"),
+    ("dxc_nc7j", "dxc.nc7j.com", 7373, "AUTO"),
+    ("dxc_ai9t", "dxc.ai9t.com", 7300, "AUTO"),
+    ("dxc_iz7auh", "dx.iz7auh.net", 8000, "AUTO"),
 ]
+
 
 SA_PREFIXES = ("PY", "PP", "PQ", "PR", "PS", "PT", "PU", "PV", "PW", "PX",
                "LU", "LW", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9",
