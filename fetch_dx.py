@@ -21,7 +21,6 @@ SOURCES = [
     ("dxc_iz7auh", "dx.iz7auh.net", 8000, "AUTO"),
 ]
 
-
 SA_PREFIXES = ("PY", "PP", "PQ", "PR", "PS", "PT", "PU", "PV", "PW", "PX",
                "LU", "LW", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9",
                "CE", "CA", "CB", "CC", "CD", "CX", "CV", "CW", "ZP", "CP",
@@ -104,22 +103,42 @@ def fetch_json(url, timeout=15):
 
 def get_solar():
     solar = {"sfi": None, "k": None, "a": None, "ssn": None}
+    # 1. Índice K planetário consolidado (NOAA)
     try:
-        k_data = fetch_json("https://services.swpc.noaa.gov/json/planetary_k_index_1m.json")
-        if k_data:
-            solar["k"] = round(float(k_data[-1].get("kp_index", 0)), 1)
+        k_data = fetch_json("https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json")
+        if k_data and len(k_data) > 1:
+            solar["k"] = round(float(k_data[-1][1]), 1)
     except Exception:
         pass
+    # 2. Fluxo Solar SFI (10.7 cm)
     try:
         f_data = fetch_json("https://services.swpc.noaa.gov/json/f107_cm_flux.json")
         if f_data:
             solar["sfi"] = round(float(f_data[-1].get("flux", 0)))
     except Exception:
         pass
+    # 3. Número de Manchas Solares (SSN)
     try:
         ssn_data = fetch_json("https://services.swpc.noaa.gov/json/solar-cycle/observed-solar-cycle-indices.json")
         if ssn_data:
             solar["ssn"] = round(float(ssn_data[-1].get("ssn", 0)))
+    except Exception:
+        pass
+    # 4. Índice A diário (NOAA / Fredericksburg)
+    try:
+        req = urllib.request.Request(
+            "https://services.swpc.noaa.gov/text/daily-geomagnetic-indices.txt",
+            headers={"User-Agent": "DX-Monitor-PP2PB"},
+        )
+        with urllib.request.urlopen(req, timeout=15) as r:
+            lines = [ln.strip() for ln in r.read().decode("utf-8", errors="ignore").splitlines() if ln.strip()]
+        for ln in reversed(lines):
+            parts = ln.split()
+            if len(parts) >= 4 and parts[0].isdigit() and len(parts[0]) == 4:
+                a_val = parts[3]
+                if a_val.isdigit():
+                    solar["a"] = int(a_val)
+                    break
     except Exception:
         pass
     return solar
@@ -293,7 +312,7 @@ def main():
 
     with open(OUT_FILE, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False)
-    print(f"OK: ALL={counts_by_mode['ALL']} CW={counts_by_mode['CW']} FT={counts_by_mode['FT']} SSB={counts_by_mode['SSB']} | PSKR={len(pskr_spots)}")
+    print(f"OK: ALL={counts_by_mode['ALL']} CW={counts_by_mode['CW']} FT={counts_by_mode['FT']} SSB={counts_by_mode['SSB']} | PSKR={len(pskr_spots)} | SFI={solar.get('sfi')} K={solar.get('k')} A={solar.get('a')}")
 
 if __name__ == "__main__":
     main()
