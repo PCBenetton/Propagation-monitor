@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0b1120" />
+  <title>Monitor DX • PP2PB</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    html, body {
+      height: 100dvh;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: #0b1120;
+      color: #f1f5f9;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .heat-cell {
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+    }
+    .heat-cell:active {
+      transform: scale(0.95);
+    }
+  </style>
+</head>
+<body class="flex flex-col h-[100dvh] overflow-hidden select-none">
+
+  <!-- Topo compacto -->
+  <header class="flex items-center justify-between px-3 py-2 bg-slate-900/90 border-b border-slate-800 shrink-0">
+    <div class="flex items-center gap-2 min-w-0">
+      <span id="statusDot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0"></span>
+      <div class="leading-tight truncate">
+        <h1 class="text-sm font-bold tracking-wide text-slate-100 truncate">DX Monitor • PP2PB</h1>
+        <p id="updatedText" class="text-[11px] text-slate-400 truncate">Carregando dados...</p>
+      </div>
+    </div>
+    <button id="refreshBtn" onclick="loadData()" class="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-sky-600 active:bg-sky-500 text-white shrink-0">
+      Atualizar
+    </button>
+  </header>
+
+  <!-- Área Principal: Heatmap ocupando o espaço livre -->
+  <main class="flex-1 flex flex-col px-2.5 py-2 min-h-0">
+    <div class="flex items-center justify-between mb-1.5 shrink-0">
+      <span class="text-xs font-semibold text-slate-300">América do Sul (SA) × Continentes</span>
+      <span id="spotsBadge" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-800 text-sky-300">0 spots (60m)</span>
+    </div>
+
+    <div class="flex-1 bg-slate-900/70 border border-slate-800 rounded-xl p-2 flex flex-col min-h-0">
+      <!-- Cabeçalho dos continentes -->
+      <div class="grid grid-cols-7 gap-1 text-center text-[11px] font-bold text-slate-400 pb-1 shrink-0">
+        <div>Banda</div>
+        <div>EU</div>
+        <div>NA</div>
+        <div>SA</div>
+        <div>AS</div>
+        <div>AF</div>
+        <div>OC</div>
+      </div>
+
+      <!-- Linhas das bandas -->
+      <div id="heatmapGrid" class="flex-1 flex flex-col gap-1 min-h-0"></div>
+
+      <!-- Legenda compacta -->
+      <div class="flex items-center justify-between pt-1.5 mt-1 border-t border-slate-800/80 text-[10px] text-slate-400 shrink-0">
+        <span>0</span>
+        <div class="flex-1 mx-2 h-1.5 rounded-full" style="background: linear-gradient(90deg, #0f172a 0%, #1d4ed8 25%, #06b6d4 50%, #22c55e 70%, #eab308 85%, #ef4444 100%);"></div>
+        <span>20+ spots</span>
+      </div>
+    </div>
+
+    <!-- Tooltip / Detalhe rápido ao tocar numa célula -->
+    <div id="cellInfo" class="mt-1.5 px-2.5 py-1 rounded-lg bg-slate-900/80 border border-slate-800 text-[11px] text-slate-300 flex items-center justify-between shrink-0">
+      <span>Toque em uma célula para ver detalhes</span>
+      <span id="modeInfo" class="text-slate-500">RBN • CW/Digi</span>
+    </div>
+  </main>
+
+  <!-- Barra inferior: Índices Solares + Resumo -->
+  <footer class="px-2.5 pb-2.5 pt-1 shrink-0">
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-2.5 grid grid-cols-4 gap-2 items-center">
+      <!-- SFI -->
+      <div class="flex flex-col items-center">
+        <svg viewBox="0 0 100 55" class="w-16 h-9">
+          <path d="M10 50 A 40 40 0 0 1 90 50" fill="none" stroke="#1e293b" stroke-width="10" stroke-linecap="round"/>
+          <path id="sfiArc" d="M10 50 A 40 40 0 0 1 90 50" fill="none" stroke="#22c55e" stroke-width="10" stroke-linecap="round" stroke-dasharray="126" stroke-dashoffset="63"/>
+        </svg>
+        <div class="text-center -mt-2">
+          <div id="sfiVal" class="text-sm font-extrabold text-white">--</div>
+          <div class="text-[10px] text-slate-400">SFI</div>
+        </div>
+      </div>
+
+      <!-- K-index -->
+      <div class="flex flex-col items-center">
+        <svg viewBox="0 0 100 55" class="w-16 h-9">
+          <path d="M10 50 A 40 40 0 0 1 90 50" fill="none" stroke="#1e293b" stroke-width="10" stroke-linecap="round"/>
+          <path id="kArc" d="M10 50 A 40 40 0 0 1 90 50" fill="none" stroke="#22c55e" stroke-width="10" stroke-linecap="round" stroke-dasharray="126" stroke-dashoffset="90"/>
+        </svg>
+        <div class="text-center -mt-2">
+          <div id="kVal" class="text-sm font-extrabold text-white">--</div>
+          <div class="text-[10px] text-slate-400">Índice K</div>
+        </div>
+      </div>
+
+      <!-- A / SSN -->
+      <div class="flex flex-col items-center justify-center border-l border-slate-800 pl-1">
+        <div class="text-[11px] text-slate-400">A: <strong id="aVal" class="text-white">--</strong></div>
+        <div class="text-[11px] text-slate-400 mt-0.5">SSN: <strong id="ssnVal" class="text-white">--</strong></div>
+      </div>
+
+      <!-- Resumo -->
+      <div class="text-[10px] leading-snug text-slate-300 border-l border-slate-800 pl-2">
+        <div id="condBadge" class="font-bold text-emerald-400 mb-0.5">--</div>
+        <div id="condText" class="text-slate-400 line-clamp-2">Aguardando NOAA...</div>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const BANDS = ["6", "10", "12", "15", "17", "20", "30", "40", "80", "160"];
+    const CONTINENTS = ["EU", "NA", "SA", "AS", "AF", "OC"];
+
+    function heatColor(count) {
+      if (!count || count <= 0) return "#0f172a";
+      if (count <= 2) return "#1e3a8a";
+      if (count <= 5) return "#1d4ed8";
+      if (count <= 9) return "#06b6d4";
+      if (count <= 13) return "#22c55e";
+      if (count <= 18) return "#eab308";
+      return "#ef4444";
+    }
+
+    function textColor(count) {
+      if (!count || count <= 0) return "#334155";
+      if (count <= 5) return "#dbeafe";
+      if (count <= 18) return "#0f172a";
+      return "#ffffff";
+    }
+
+    function renderHeatmap(matrix) {
+      const grid = document.getElementById("heatmapGrid");
+      grid.innerHTML = "";
+      BANDS.forEach(band => {
+        const row = document.createElement("div");
+        row.className = "grid grid-cols-7 gap-1 flex-1 min-h-0";
+
+        const label = document.createElement("div");
+        label.className = "flex items-center justify-center text-[11px] font-bold text-slate-300 bg-slate-800/60 rounded-md";
+        label.textContent = band + "m";
+        row.appendChild(label);
+
+        CONTINENTS.forEach(cont => {
+          const count = matrix[`${band}_${cont}`] || 0;
+          const cell = document.createElement("button");
+          cell.type = "button";
+          cell.className = "heat-cell rounded-md flex items-center justify-center text-[11px] font-bold border border-slate-800/70";
+          cell.style.backgroundColor = heatColor(count);
+          cell.style.color = textColor(count);
+          cell.textContent = count > 0 ? count : "";
+          cell.onclick = () => {
+            document.getElementById("cellInfo").innerHTML =
+              `<span><strong>${band}m (SA ↔ ${cont}):</strong> ${count} spot(s) nos últimos 60 min</span><span class="text-sky-400">RBN</span>`;
+          };
+          row.appendChild(cell);
+        });
+        grid.appendChild(row);
+      });
+    }
+
+    function updateSolar(solar) {
+      const sfi = Number(solar.sfi ?? 0);
+      const k = Number(solar.k ?? 0);
+      const a = solar.a ?? "--";
+      const ssn = solar.ssn ?? "--";
+
+      document.getElementById("sfiVal").textContent = sfi ? sfi : "--";
+      document.getElementById("kVal").textContent = isNaN(k) ? "--" : k.toFixed(1).replace(".0", "");
+      document.getElementById("aVal").textContent = a;
+      document.getElementById("ssnVal").textContent = ssn;
+
+      // SFI arc (60 a 250)
+      const sfiNorm = Math.max(0, Math.min(1, (sfi - 60) / 190));
+      const sfiArc = document.getElementById("sfiArc");
+      sfiArc.setAttribute("stroke-dashoffset", String(126 * (1 - sfiNorm)));
+      sfiArc.setAttribute("stroke", sfi >= 150 ? "#22c55e" : sfi >= 100 ? "#eab308" : "#ef4444");
+
+      // K arc (0 a 9)
+      const kNorm = Math.max(0, Math.min(1, k / 9));
+      const kArc = document.getElementById("kArc");
+      kArc.setAttribute("stroke-dashoffset", String(126 * (1 - kNorm)));
+      kArc.setAttribute("stroke", k <= 2 ? "#22c55e" : k <= 4 ? "#eab308" : "#ef4444");
+
+      const condBadge = document.getElementById("condBadge");
+      const condText = document.getElementById("condText");
+      if (k >= 5) {
+        condBadge.textContent = "Tempestade";
+        condBadge.className = "font-bold text-red-400 mb-0.5";
+        condText.textContent = "Ruim para HF; atenção em 10–20m.";
+      } else if (sfi >= 130 && k <= 3) {
+        condBadge.textContent = "Ótima";
+        condBadge.className = "font-bold text-emerald-400 mb-0.5";
+        condText.textContent = "Bandas altas (10–15m) abertas.";
+      } else if (sfi >= 95 && k <= 3) {
+        condBadge.textContent = "Boa";
+        condBadge.className = "font-bold text-sky-400 mb-0.5";
+        condText.textContent = "15m/17m/20m estáveis para DX.";
+      } else {
+        condBadge.textContent = "Moderada";
+        condBadge.className = "font-bold text-amber-400 mb-0.5";
+        condText.textContent = "Prefira 20m, 30m e 40m.";
+      }
+    }
+
+    async function loadData() {
+      const btn = document.getElementById("refreshBtn");
+      btn.textContent = "...";
+      try {
+        const res = await fetch(`./dados.json?t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+
+        renderHeatmap(data.matrix || {});
+        updateSolar(data.solar || {});
+
+        document.getElementById("spotsBadge").textContent = `${data.total_spots || 0} spots (60m)`;
+        const dt = data.updated_at ? new Date(data.updated_at) : null;
+        document.getElementById("updatedText").textContent = dt
+          ? `Atualizado ${dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} • RBN + NOAA`
+          : "Dados atualizados";
+        document.getElementById("statusDot").className = "w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0";
+      } catch (e) {
+        document.getElementById("updatedText").textContent = "Aguardando 1ª execução do GitHub Actions";
+        document.getElementById("statusDot").className = "w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0";
+        renderHeatmap({});
+      } finally {
+        btn.textContent = "Atualizar";
+      }
+    }
+
+    loadData();
+    setInterval(loadData, 5 * 60 * 1000);
+  </script>
+</body>
+</html>
