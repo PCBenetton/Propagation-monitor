@@ -8,7 +8,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 CALLSIGN = "PP2PB"
-LISTEN_SECONDS = 45    # Tempo coletando spots a cada execução
+LISTEN_SECONDS = 45    # Tempo coletando spots nos clusters a cada execução
 WINDOW_SECONDS = 3600  # Janela de 60 minutos
 OUT_FILE = "dados.json"
 
@@ -43,9 +43,12 @@ AF_PREFIXES = ("ZS", "ZR", "ZT", "ZU", "CN", "7X", "3V", "TS", "SU", "5N", "6W",
 OC_PREFIXES = ("VK", "ZL", "ZM", "P2", "3D2", "FK", "FO", "KH", "NH", "WH", "AH", "YJ", "H4", "5W", "A3", "E5", "E6", "V6", "V7", "V8")
 
 SPOT_RE = re.compile(r"^DX de\s+([A-Z0-9/\-#]+):\s+([0-9.]+)\s+([A-Z0-9/]+)\s+(.*)$")
+VALID_BANDS = {"160", "80", "40", "30", "20", "17", "15", "12", "10", "6"}
 
 def call_to_continent(call):
-    call = call.upper().strip()
+    if not call:
+        return None
+    call = str(call).upper().strip()
     parts = call.split("/")
     base = max(parts, key=len) if len(parts) > 1 and len(parts[0]) <= 3 else parts[0]
     for cont, prefixes in (("SA", SA_PREFIXES), ("AF", AF_PREFIXES), ("OC", OC_PREFIXES),
@@ -69,9 +72,13 @@ def freq_to_band(freq_khz):
     if 50000 <= f <= 54000: return "6"
     return None
 
+def normalize_band(raw_band):
+    b = str(raw_band or "").lower().replace("m", "").strip()
+    return b if b in VALID_BANDS else None
+
 def classify_mode(freq_khz, rest_text, default_mode):
-    t = rest_text.upper()
-    if "FT8" in t or "FT4" in t or "JS8" in t:
+    t = str(rest_text or "").upper()
+    if "FT8" in t or "FT4" in t or "JS8" in t or "WSPR" in t:
         return "FT"
     if "SSB" in t or "USB" in t or "LSB" in t or "PH" in t:
         return "SSB"
@@ -79,7 +86,6 @@ def classify_mode(freq_khz, rest_text, default_mode):
         return "CW"
     if default_mode in ("CW", "FT"):
         return default_mode
-    # Classificação por segmento de frequência para DX Cluster
     f = float(freq_khz)
     if (1840 <= f <= 1844) or (3573 <= f <= 3578) or (7074 <= f <= 7079) or (10136 <= f <= 10142) or (14074 <= f <= 14084) or (18100 <= f <= 18108) or (21074 <= f <= 21144) or (24915 <= f <= 24922) or (28074 <= f <= 28184) or (50313 <= f <= 50325):
         return "FT"
@@ -87,9 +93,9 @@ def classify_mode(freq_khz, rest_text, default_mode):
         return "SSB"
     return "CW"
 
-def fetch_json(url):
+def fetch_json(url, timeout=15):
     req = urllib.request.Request(url, headers={"User-Agent": "DX-Monitor-PP2PB"})
-    with urllib.request.urlopen(req, timeout=15) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 
 def get_solar():
@@ -113,6 +119,65 @@ def get_solar():
     except Exception:
         pass
     return solar
+
+def fetch_pskreporter_spots():
+    """Busca spots recentes do PSK Reporter via API pública spots.radio."""
+    collected = []
+    now = int(time.time())
+    urls = [
+        "https://api.spots.radio/v1/spots?limit=500",
+        "https://spots.radio/api/v1/spots?limit=500",
+    ]
+    raw = None
+    for url in urls:
+        try:
+            raw = fetch_json(url, timeout=12)
+            if raw:
+                break
+        except Exception:
+            continue
+    if not raw:
+        return collected
+
+    items = raw if isinstance(raw, list) else (raw.get("spots") or raw.get("data") or raw.get("items") or [])
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        sc = it.get("sc") or it.get("sender") or it.get("tx") or it.get("call")
+        rc = it.get("rc") or it.get("receiver") or it.get("rx") or it.get("spotter")
+        if not sc or not rc:
+            continue
+        c_s = call_to_continent(sc)
+        c_r = call_to_continent(rc)
+        if c_s != "SA" and c_r != "SA":
+            continue
+        other = c_r if c_s == "SA" else c_s
+        if not other:
+            continue
+
+        band = normalize_band(it.get("b") or it.get("band"))
+        if not band and it.get("f"):
+            try:
+                freq_val = float(it["f"])
+                if freq_val > 1000000:
+                    freq_val /= 1000.0
+                band = freq_to_band(freq_val)
+            except Exception:
+                pass
+        if not band:
+            continue
+
+        md = str(it.get("md") or it.get("mode") or "FT8").upper()
+        if "CW" in md:
+            mode = "CW"
+        elif "SSB" in md or "USB" in md or "LSB" in md:
+            mode = "SSB"
+        else:
+            mode = "FT"
+
+        ts = int(it.get("t") or it.get("ts") or now)
+        collected.append({"ts": ts, "band": band, "cont": other, "mode": mode, "src": "PSKR"})
+    return collected
 
 def worker(name, host, port, default_mode, out_list, lock):
     now = int(time.time())
@@ -146,7 +211,7 @@ def worker(name, host, port, default_mode, out_list, lock):
                         if other:
                             mode = classify_mode(freq, rest, default_mode)
                             with lock:
-                                out_list.append({"ts": now, "band": band, "cont": other, "mode": mode})
+                                out_list.append({"ts": now, "band": band, "cont": other, "mode": mode, "src": name})
             except socket.timeout:
                 continue
         s.close()
@@ -180,10 +245,15 @@ def main():
     new_spots = []
     lock = threading.Lock()
     threads = [threading.Thread(target=worker, args=(n, h, p, dm, new_spots, lock)) for n, h, p, dm in SOURCES]
-    for t in threads: t.start()
-    for t in threads: t.join()
+    for t in threads:
+        t.start()
+
+    pskr_spots = fetch_pskreporter_spots()
+    for t in threads:
+        t.join()
 
     spots.extend(new_spots)
+    spots.extend(pskr_spots)
 
     matrices = {
         "ALL": build_matrix(spots),
@@ -208,6 +278,10 @@ def main():
         "solar": solar,
         "total_spots": len(spots),
         "counts_by_mode": counts_by_mode,
+        "sources_count": {
+            "clusters": len(new_spots),
+            "pskreporter": len(pskr_spots),
+        },
         "matrix": matrices["ALL"],
         "matrices": matrices,
         "spots": spots[-5000:],
@@ -215,7 +289,7 @@ def main():
 
     with open(OUT_FILE, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False)
-    print(f"OK: ALL={counts_by_mode['ALL']} CW={counts_by_mode['CW']} FT={counts_by_mode['FT']} SSB={counts_by_mode['SSB']}")
+    print(f"OK: ALL={counts_by_mode['ALL']} CW={counts_by_mode['CW']} FT={counts_by_mode['FT']} SSB={counts_by_mode['SSB']} | PSKR={len(pskr_spots)}")
 
 if __name__ == "__main__":
     main()
