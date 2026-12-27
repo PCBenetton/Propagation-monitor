@@ -12,6 +12,9 @@ LISTEN_SECONDS = 45    # Tempo coletando spots nos clusters a cada execução
 WINDOW_SECONDS = 3600  # Janela de 60 minutos
 OUT_FILE = "dados.json"
 
+CONTINENTS = ("SA", "EU", "NA", "AS", "AF", "OC")
+MODES = ("ALL", "CW", "FT", "SSB")
+
 SOURCES = [
     ("rbn_cw", "telnet.reversebeacon.net", 7000, "CW"),
     ("rbn_ft", "telnet.reversebeacon.net", 7001, "FT"),
@@ -103,28 +106,24 @@ def fetch_json(url, timeout=15):
 
 def get_solar():
     solar = {"sfi": None, "k": None, "a": None, "ssn": None}
-    # 1. Índice K planetário consolidado (NOAA)
     try:
         k_data = fetch_json("https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json")
         if k_data and len(k_data) > 1:
             solar["k"] = round(float(k_data[-1][1]), 1)
     except Exception:
         pass
-    # 2. Fluxo Solar SFI (10.7 cm)
     try:
         f_data = fetch_json("https://services.swpc.noaa.gov/json/f107_cm_flux.json")
         if f_data:
             solar["sfi"] = round(float(f_data[-1].get("flux", 0)))
     except Exception:
         pass
-    # 3. Número de Manchas Solares (SSN)
     try:
         ssn_data = fetch_json("https://services.swpc.noaa.gov/json/solar-cycle/observed-solar-cycle-indices.json")
         if ssn_data:
             solar["ssn"] = round(float(ssn_data[-1].get("ssn", 0)))
     except Exception:
         pass
-    # 4. Índice A diário (NOAA / Fredericksburg)
     try:
         req = urllib.request.Request(
             "https://services.swpc.noaa.gov/text/daily-geomagnetic-indices.txt",
@@ -170,12 +169,9 @@ def fetch_pskreporter_spots():
         rc = it.get("rc") or it.get("receiver") or it.get("rx") or it.get("spotter")
         if not sc or not rc:
             continue
-        c_s = call_to_continent(sc)
-        c_r = call_to_continent(rc)
-        if c_s != "SA" and c_r != "SA":
-            continue
-        other = c_r if c_s == "SA" else c_s
-        if not other:
+        c1 = call_to_continent(sc)
+        c2 = call_to_continent(rc)
+        if not c1 or not c2:
             continue
 
         band = normalize_band(it.get("b") or it.get("band"))
@@ -199,7 +195,7 @@ def fetch_pskreporter_spots():
             mode = "FT"
 
         ts = int(it.get("t") or it.get("ts") or now)
-        collected.append({"ts": ts, "band": band, "cont": other, "mode": mode, "src": "PSKR"})
+        collected.append({"ts": ts, "band": band, "c1": c1, "c2": c2, "mode": mode})
     return collected
 
 def worker(name, host, port, default_mode, out_list, lock):
@@ -227,28 +223,17 @@ def worker(name, host, port, default_mode, out_list, lock):
                     band = freq_to_band(freq)
                     if not band:
                         continue
-                    c_s = call_to_continent(spotter)
-                    c_d = call_to_continent(dx_call)
-                    if c_s == "SA" or c_d == "SA":
-                        other = c_d if c_s == "SA" else c_s
-                        if other:
-                            mode = classify_mode(freq, rest, default_mode)
-                            with lock:
-                                out_list.append({"ts": now, "band": band, "cont": other, "mode": mode, "src": name})
+                    c1 = call_to_continent(spotter)
+                    c2 = call_to_continent(dx_call)
+                    if c1 and c2:
+                        mode = classify_mode(freq, rest, default_mode)
+                        with lock:
+                            out_list.append({"ts": now, "band": band, "c1": c1, "c2": c2, "mode": mode})
             except socket.timeout:
                 continue
         s.close()
     except Exception as e:
         print(f"Aviso {name}: {e}")
-
-def build_matrix(spots, mode_filter=None):
-    mat = {}
-    for sp in spots:
-        if mode_filter and sp.get("mode") != mode_filter:
-            continue
-        key = f"{sp['band']}_{sp['cont']}"
-        mat[key] = mat.get(key, 0) + 1
-    return mat
 
 def main():
     existing_spots = []
@@ -263,7 +248,10 @@ def main():
             pass
 
     cutoff = int(time.time()) - WINDOW_SECONDS
-    spots = [sp for sp in existing_spots if sp.get("ts", 0) >= cutoff and sp.get("mode")]
+    spots = [
+        sp for sp in existing_spots
+        if sp.get("ts", 0) >= cutoff and sp.get("mode") and sp.get("c1") and sp.get("c2")
+    ]
 
     new_spots = []
     lock = threading.Lock()
@@ -278,18 +266,32 @@ def main():
     spots.extend(new_spots)
     spots.extend(pskr_spots)
 
-    matrices = {
-        "ALL": build_matrix(spots),
-        "CW": build_matrix(spots, "CW"),
-        "FT": build_matrix(spots, "FT"),
-        "SSB": build_matrix(spots, "SSB"),
-    }
-    counts_by_mode = {
-        "ALL": len(spots),
-        "CW": sum(1 for s in spots if s.get("mode") == "CW"),
-        "FT": sum(1 for s in spots if s.get("mode") == "FT"),
-        "SSB": sum(1 for s in spots if s.get("mode") == "SSB"),
-    }
+    # Mantém apenas os 15.000 spots mais recentes para o dados.json ficar leve
+    spots = spots[-15000:]
+
+    # Constrói matrizes e contagens para cada continente de referência
+    matrices_by_ref = {ref: {m: {} for m in MODES} for ref in CONTINENTS}
+    counts_by_ref = {ref: {m: 0 for m in MODES} for ref in CONTINENTS}
+
+    for sp in spots:
+        c1, c2, band, mode = sp["c1"], sp["c2"], sp["band"], sp["mode"]
+        if mode not in ("CW", "FT", "SSB"):
+            continue
+        if c1 == c2:
+            if c1 in matrices_by_ref:
+                k = f"{band}_{c1}"
+                for m in ("ALL", mode):
+                    matrices_by_ref[c1][m][k] = matrices_by_ref[c1][m].get(k, 0) + 1
+                    counts_by_ref[c1][m] += 1
+        else:
+            if c1 in matrices_by_ref and c2 in matrices_by_ref:
+                k1 = f"{band}_{c2}"
+                k2 = f"{band}_{c1}"
+                for m in ("ALL", mode):
+                    matrices_by_ref[c1][m][k1] = matrices_by_ref[c1][m].get(k1, 0) + 1
+                    counts_by_ref[c1][m] += 1
+                    matrices_by_ref[c2][m][k2] = matrices_by_ref[c2][m].get(k2, 0) + 1
+                    counts_by_ref[c2][m] += 1
 
     solar = get_solar()
     for k, v in old_solar.items():
@@ -299,20 +301,19 @@ def main():
     payload = {
         "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "solar": solar,
-        "total_spots": len(spots),
-        "counts_by_mode": counts_by_mode,
-        "sources_count": {
-            "clusters": len(new_spots),
-            "pskreporter": len(pskr_spots),
-        },
-        "matrix": matrices["ALL"],
-        "matrices": matrices,
-        "spots": spots[-5000:],
+        "default_ref": "SA",
+        "total_spots": counts_by_ref["SA"]["ALL"],
+        "counts_by_mode": counts_by_ref["SA"],
+        "counts_by_ref": counts_by_ref,
+        "matrices_by_ref": matrices_by_ref,
+        "matrix": matrices_by_ref["SA"]["ALL"],
+        "matrices": matrices_by_ref["SA"],
+        "spots": spots,
     }
 
     with open(OUT_FILE, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False)
-    print(f"OK: ALL={counts_by_mode['ALL']} CW={counts_by_mode['CW']} FT={counts_by_mode['FT']} SSB={counts_by_mode['SSB']} | PSKR={len(pskr_spots)} | SFI={solar.get('sfi')} K={solar.get('k')} A={solar.get('a')}")
+    print(f"OK: SA={counts_by_ref['SA']['ALL']} EU={counts_by_ref['EU']['ALL']} NA={counts_by_ref['NA']['ALL']} | SFI={solar.get('sfi')} K={solar.get('k')} A={solar.get('a')}")
 
 if __name__ == "__main__":
     main()
