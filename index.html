@@ -37,7 +37,20 @@
   </header>
 
   <!-- Área Principal: Heatmap -->
-  <main class="flex-1 flex flex-col px-2.5 py-2 min-h-0">
+  <main class="flex-1 flex flex-col px-2.5 py-1.5 min-h-0">
+    <!-- Seletor de continente de referência -->
+    <div class="flex items-center gap-1.5 mb-1.5 shrink-0">
+      <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wide shrink-0">Ref:</span>
+      <div class="grid grid-cols-6 gap-1 bg-slate-900 p-0.5 rounded-lg border border-slate-800 flex-1">
+        <button data-ref="SA" onclick="setRef('SA')" class="ref-btn text-[11px] font-bold py-0.5 rounded-md bg-emerald-600 text-white">SA</button>
+        <button data-ref="EU" onclick="setRef('EU')" class="ref-btn text-[11px] font-bold py-0.5 rounded-md text-slate-400">EU</button>
+        <button data-ref="NA" onclick="setRef('NA')" class="ref-btn text-[11px] font-bold py-0.5 rounded-md text-slate-400">NA</button>
+        <button data-ref="AS" onclick="setRef('AS')" class="ref-btn text-[11px] font-bold py-0.5 rounded-md text-slate-400">AS</button>
+        <button data-ref="AF" onclick="setRef('AF')" class="ref-btn text-[11px] font-bold py-0.5 rounded-md text-slate-400">AF</button>
+        <button data-ref="OC" onclick="setRef('OC')" class="ref-btn text-[11px] font-bold py-0.5 rounded-md text-slate-400">OC</button>
+      </div>
+    </div>
+
     <!-- Barra de seleção de modo -->
     <div class="flex items-center justify-between gap-1.5 mb-1.5 shrink-0">
       <div class="grid grid-cols-4 gap-1 bg-slate-900 p-0.5 rounded-lg border border-slate-800 flex-1">
@@ -71,43 +84,47 @@
 
     <div id="cellInfo" class="mt-1.5 px-2.5 py-1 rounded-lg bg-slate-900/80 border border-slate-800 text-[11px] text-slate-300 flex items-center justify-between shrink-0">
       <span>Toque em uma célula para ver detalhes</span>
-      <span id="modeInfo" class="text-slate-500">SA × Mundo</span>
+      <span id="modeInfo" class="text-slate-500">Ref SA • Todos</span>
     </div>
   </main>
 
-  <!-- Barra inferior: Índices Solares -->
+  <!-- Barra inferior: Índices Solares (coluna da direita ampliada) -->
   <footer class="px-2.5 pb-2.5 pt-1 shrink-0">
-    <div class="bg-slate-900 border border-slate-800 rounded-xl p-2.5 grid grid-cols-4 gap-2 items-center">
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-2 grid grid-cols-[1fr_1fr_0.9fr_1.45fr] gap-1.5 items-center">
+      <!-- SFI -->
       <div class="flex flex-col items-center">
-        <svg viewBox="0 0 100 55" class="w-16 h-9">
+        <svg viewBox="0 0 100 55" class="w-14 h-8">
           <path d="M10 50 A 40 40 0 0 1 90 50" fill="none" stroke="#1e293b" stroke-width="10" stroke-linecap="round"/>
           <path id="sfiArc" d="M10 50 A 40 40 0 0 1 90 50" fill="none" stroke="#22c55e" stroke-width="10" stroke-linecap="round" stroke-dasharray="126" stroke-dashoffset="63"/>
         </svg>
-        <div class="text-center -mt-2">
-          <div id="sfiVal" class="text-sm font-extrabold text-white">--</div>
-          <div class="text-[10px] text-slate-400">SFI</div>
+        <div class="text-center -mt-1.5">
+          <div id="sfiVal" class="text-sm font-extrabold text-white leading-none">--</div>
+          <div class="text-[10px] text-slate-400 mt-0.5">SFI</div>
         </div>
       </div>
 
+      <!-- K-index -->
       <div class="flex flex-col items-center">
-        <svg viewBox="0 0 100 55" class="w-16 h-9">
+        <svg viewBox="0 0 100 55" class="w-14 h-8">
           <path d="M10 50 A 40 40 0 0 1 90 50" fill="none" stroke="#1e293b" stroke-width="10" stroke-linecap="round"/>
           <path id="kArc" d="M10 50 A 40 40 0 0 1 90 50" fill="none" stroke="#22c55e" stroke-width="10" stroke-linecap="round" stroke-dasharray="126" stroke-dashoffset="90"/>
         </svg>
-        <div class="text-center -mt-2">
-          <div id="kVal" class="text-sm font-extrabold text-white">--</div>
-          <div class="text-[10px] text-slate-400">Índice K</div>
+        <div class="text-center -mt-1.5">
+          <div id="kVal" class="text-sm font-extrabold text-white leading-none">--</div>
+          <div class="text-[10px] text-slate-400 mt-0.5">Índice K</div>
         </div>
       </div>
 
+      <!-- A / SSN -->
       <div class="flex flex-col items-center justify-center border-l border-slate-800 pl-1">
         <div class="text-[11px] text-slate-400">A: <strong id="aVal" class="text-white">--</strong></div>
         <div class="text-[11px] text-slate-400 mt-0.5">SSN: <strong id="ssnVal" class="text-white">--</strong></div>
       </div>
 
-      <div class="text-[10px] leading-snug text-slate-300 border-l border-slate-800 pl-2">
+      <!-- Resumo ampliado sem corte -->
+      <div class="text-[10px] leading-tight text-slate-300 border-l border-slate-800 pl-2 pr-0.5">
         <div id="condBadge" class="font-bold text-emerald-400 mb-0.5">--</div>
-        <div id="condText" class="text-slate-400 line-clamp-2">Aguardando NOAA...</div>
+        <div id="condText" class="text-slate-300 break-words">Aguardando NOAA...</div>
       </div>
     </div>
   </footer>
@@ -117,6 +134,7 @@
     const CONTINENTS = ["EU", "NA", "SA", "AS", "AF", "OC"];
     const MODE_LABELS = { ALL: "Todos", CW: "CW", FT: "FT8/FT4", SSB: "SSB" };
 
+    let currentRef = "SA";
     let currentMode = "ALL";
     let lastData = null;
 
@@ -137,6 +155,17 @@
       return "#ffffff";
     }
 
+    function setRef(ref) {
+      currentRef = ref;
+      document.querySelectorAll(".ref-btn").forEach(btn => {
+        const active = btn.dataset.ref === ref;
+        btn.className = active
+          ? "ref-btn text-[11px] font-bold py-0.5 rounded-md bg-emerald-600 text-white"
+          : "ref-btn text-[11px] font-bold py-0.5 rounded-md text-slate-400";
+      });
+      if (lastData) renderCurrentView();
+    }
+
     function setMode(mode) {
       currentMode = mode;
       document.querySelectorAll(".mode-btn").forEach(btn => {
@@ -145,17 +174,25 @@
           ? "mode-btn text-[11px] font-bold py-1 rounded-md bg-sky-600 text-white"
           : "mode-btn text-[11px] font-bold py-1 rounded-md text-slate-400";
       });
-      if (lastData) renderCurrentMode();
+      if (lastData) renderCurrentView();
     }
 
-    function renderCurrentMode() {
-      const matrices = lastData.matrices || { ALL: lastData.matrix || {} };
-      const counts = lastData.counts_by_mode || { ALL: lastData.total_spots || 0 };
+    function renderCurrentView() {
+      const matricesByRef = lastData.matrices_by_ref;
+      const countsByRef = lastData.counts_by_ref;
+
+      const matrices = (matricesByRef && matricesByRef[currentRef])
+        ? matricesByRef[currentRef]
+        : (lastData.matrices || { ALL: lastData.matrix || {} });
+      const counts = (countsByRef && countsByRef[currentRef])
+        ? countsByRef[currentRef]
+        : (lastData.counts_by_mode || { ALL: lastData.total_spots || 0 });
+
       const matrix = matrices[currentMode] || {};
       const total = counts[currentMode] ?? 0;
 
       document.getElementById("spotsBadge").textContent = `${total} spots`;
-      document.getElementById("modeInfo").textContent = `${MODE_LABELS[currentMode]} • 60m`;
+      document.getElementById("modeInfo").textContent = `Ref ${currentRef} • ${MODE_LABELS[currentMode]}`;
 
       const grid = document.getElementById("heatmapGrid");
       grid.innerHTML = "";
@@ -178,7 +215,7 @@
           cell.textContent = count > 0 ? count : "";
           cell.onclick = () => {
             document.getElementById("cellInfo").innerHTML =
-              `<span><strong>${band}m (SA ↔ ${cont}):</strong> ${count} spot(s)</span><span class="text-sky-400">${MODE_LABELS[currentMode]}</span>`;
+              `<span><strong>${band}m (${currentRef} ↔ ${cont}):</strong> ${count} spot(s)</span><span class="text-sky-400">${MODE_LABELS[currentMode]}</span>`;
           };
           row.appendChild(cell);
         });
@@ -233,7 +270,7 @@
         if (!res.ok) throw new Error("HTTP " + res.status);
         lastData = await res.json();
 
-        renderCurrentMode();
+        renderCurrentView();
         updateSolar(lastData.solar || {});
 
         const dt = lastData.updated_at ? new Date(lastData.updated_at) : null;
