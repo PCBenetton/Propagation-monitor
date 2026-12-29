@@ -48,7 +48,7 @@ AF_PREFIXES = ("ZS", "ZR", "ZT", "ZU", "CN", "7X", "3V", "TS", "SU", "5N", "6W",
 
 OC_PREFIXES = ("VK", "ZL", "ZM", "P2", "3D2", "FK", "FO", "KH", "NH", "WH", "AH", "YJ", "H4", "5W", "A3", "E5", "E6", "V6", "V7", "V8")
 
-SPOT_RE = re.compile(r"^DX de\s+([A-Z0-9/\-#]+):\s+([0-9.]+)\s+([A-Z0-9/]+)\s+(.*)$")
+SPOT_RE = re.compile(r"DX de\s+([A-Z0-9/\-#]+):\s+([0-9.]+)\s+([A-Z0-9/]+)\s+(.*)")
 VALID_BANDS = {"160", "80", "40", "30", "20", "17", "15", "12", "10", "6"}
 
 def call_to_continent(call):
@@ -84,18 +84,20 @@ def normalize_band(raw_band):
 
 def classify_mode(freq_khz, rest_text, default_mode):
     t = str(rest_text or "").upper()
-    if "FT8" in t or "FT4" in t or "JS8" in t or "WSPR" in t:
+    if any(k in t for k in ("FT8", "FT4", "JS8", "WSPR", "RTTY", "PSK")):
         return "FT"
-    if "SSB" in t or "USB" in t or "LSB" in t or "PH" in t:
+    if any(k in t for k in ("SSB", "USB", "LSB", "PH", "59", "5/9", "57", "58", "CQ DX")):
         return "SSB"
-    if "CW" in t:
+    if "CW" in t or "WPM" in t or "DB" in t:
         return "CW"
     if default_mode in ("CW", "FT"):
         return default_mode
     f = float(freq_khz)
+    # Faixas digitais principais
     if (1840 <= f <= 1844) or (3573 <= f <= 3578) or (7074 <= f <= 7079) or (10136 <= f <= 10142) or (14074 <= f <= 14084) or (18100 <= f <= 18108) or (21074 <= f <= 21144) or (24915 <= f <= 24922) or (28074 <= f <= 28184) or (50313 <= f <= 50325):
         return "FT"
-    if (1844 < f <= 2000) or (3600 <= f <= 4000) or (7125 <= f <= 7300) or (14150 <= f <= 14350) or (18110 <= f <= 18168) or (21200 <= f <= 21450) or (24930 <= f <= 24990) or (28300 <= f <= 29700) or (50100 <= f <= 50300):
+    # Sub-faixas reais de SSB (inclui 7050-7300, 14105-14350, 21150-21450)
+    if (1845 <= f <= 2000) or (3600 <= f <= 4000) or (7050 <= f <= 7300) or (14105 <= f <= 14350) or (18110 <= f <= 18168) or (21150 <= f <= 21450) or (24930 <= f <= 24990) or (28300 <= f <= 29700) or (50100 <= f <= 50300):
         return "SSB"
     return "CW"
 
@@ -143,7 +145,6 @@ def get_solar():
     return solar
 
 def fetch_pskreporter_spots():
-    """Busca spots recentes do PSK Reporter via API pública spots.radio."""
     collected = []
     now = int(time.time())
     urls = [
@@ -195,7 +196,8 @@ def fetch_pskreporter_spots():
             mode = "FT"
 
         ts = int(it.get("t") or it.get("ts") or now)
-        collected.append({"ts": ts, "band": band, "c1": c1, "c2": c2, "mode": mode})
+        uid = f"{sc}_{rc}_{band}_{mode}"
+        collected.append({"ts": ts, "band": band, "c1": c1, "c2": c2, "mode": mode, "uid": uid})
     return collected
 
 def worker(name, host, port, default_mode, out_list, lock):
@@ -205,6 +207,12 @@ def worker(name, host, port, default_mode, out_list, lock):
         s.settimeout(4)
         time.sleep(1)
         s.sendall((CALLSIGN + "\r\n").encode("ascii"))
+        # Nos clusters DX tradicionais, libera fluxo e puxa os últimos 50 spots na hora
+        if default_mode == "AUTO":
+            time.sleep(1)
+            s.sendall(b"set/dx\r\n")
+            time.sleep(0.5)
+            s.sendall(b"sh/dx 50\r\n")
         buf = ""
         end = time.time() + LISTEN_SECONDS
         while time.time() < end:
@@ -215,7 +223,7 @@ def worker(name, host, port, default_mode, out_list, lock):
                 buf += data.decode("ascii", errors="ignore")
                 while "\n" in buf:
                     line, buf = buf.split("\n", 1)
-                    m = SPOT_RE.match(line.strip())
+                    m = SPOT_RE.search(line.strip())
                     if not m:
                         continue
                     spotter, freq, dx_call, rest = m.groups()
@@ -227,8 +235,9 @@ def worker(name, host, port, default_mode, out_list, lock):
                     c2 = call_to_continent(dx_call)
                     if c1 and c2:
                         mode = classify_mode(freq, rest, default_mode)
+                        uid = f"{spotter}_{dx_call}_{int(float(freq))}_{mode}"
                         with lock:
-                            out_list.append({"ts": now, "band": band, "c1": c1, "c2": c2, "mode": mode})
+                            out_list.append({"ts": now, "band": band, "c1": c1, "c2": c2, "mode": mode, "uid": uid})
             except socket.timeout:
                 continue
         s.close()
@@ -263,13 +272,18 @@ def main():
     for t in threads:
         t.join()
 
-    spots.extend(new_spots)
-    spots.extend(pskr_spots)
+    # Evita duplicatas causadas pelo comando sh/dx 50
+    seen = {sp.get("uid") for sp in spots if sp.get("uid")}
+    for sp in new_spots + pskr_spots:
+        uid = sp.get("uid")
+        if uid and uid in seen:
+            continue
+        if uid:
+            seen.add(uid)
+        spots.append(sp)
 
-    # Mantém apenas os 15.000 spots mais recentes para o dados.json ficar leve
     spots = spots[-15000:]
 
-    # Constrói matrizes e contagens para cada continente de referência
     matrices_by_ref = {ref: {m: {} for m in MODES} for ref in CONTINENTS}
     counts_by_ref = {ref: {m: 0 for m in MODES} for ref in CONTINENTS}
 
@@ -313,7 +327,7 @@ def main():
 
     with open(OUT_FILE, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False)
-    print(f"OK: SA={counts_by_ref['SA']['ALL']} EU={counts_by_ref['EU']['ALL']} NA={counts_by_ref['NA']['ALL']} | SFI={solar.get('sfi')} K={solar.get('k')} A={solar.get('a')}")
+    print(f"OK: SA={counts_by_ref['SA']['ALL']} (CW={counts_by_ref['SA']['CW']} FT={counts_by_ref['SA']['FT']} SSB={counts_by_ref['SA']['SSB']}) | SFI={solar.get('sfi')} K={solar.get('k')} A={solar.get('a')}")
 
 if __name__ == "__main__":
     main()
