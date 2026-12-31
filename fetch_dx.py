@@ -5,6 +5,7 @@ import socket
 import threading
 import time
 import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
 CALLSIGN = "PP2PB"
@@ -93,10 +94,8 @@ def classify_mode(freq_khz, rest_text, default_mode):
     if default_mode in ("CW", "FT"):
         return default_mode
     f = float(freq_khz)
-    # Faixas digitais principais
     if (1840 <= f <= 1844) or (3573 <= f <= 3578) or (7074 <= f <= 7079) or (10136 <= f <= 10142) or (14074 <= f <= 14084) or (18100 <= f <= 18108) or (21074 <= f <= 21144) or (24915 <= f <= 24922) or (28074 <= f <= 28184) or (50313 <= f <= 50325):
         return "FT"
-    # Sub-faixas reais de SSB (inclui 7050-7300, 14105-14350, 21150-21450)
     if (1845 <= f <= 2000) or (3600 <= f <= 4000) or (7050 <= f <= 7300) or (14105 <= f <= 14350) or (18110 <= f <= 18168) or (21150 <= f <= 21450) or (24930 <= f <= 24990) or (28300 <= f <= 29700) or (50100 <= f <= 50300):
         return "SSB"
     return "CW"
@@ -107,41 +106,87 @@ def fetch_json(url, timeout=15):
         return json.loads(r.read().decode("utf-8"))
 
 def get_solar():
-    solar = {"sfi": None, "k": None, "a": None, "ssn": None}
-    try:
-        k_data = fetch_json("https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json")
-        if k_data and len(k_data) > 1:
-            solar["k"] = round(float(k_data[-1][1]), 1)
-    except Exception:
-        pass
-    try:
-        f_data = fetch_json("https://services.swpc.noaa.gov/json/f107_cm_flux.json")
-        if f_data:
-            solar["sfi"] = round(float(f_data[-1].get("flux", 0)))
-    except Exception:
-        pass
-    try:
-        ssn_data = fetch_json("https://services.swpc.noaa.gov/json/solar-cycle/observed-solar-cycle-indices.json")
-        if ssn_data:
-            solar["ssn"] = round(float(ssn_data[-1].get("ssn", 0)))
-    except Exception:
-        pass
+    solar = {"sfi": None, "k": None, "a": None, "ssn": None, "src": "HamQSL"}
+    # 1. Fonte principal: HamQSL (N0NBH solarxml.php)
     try:
         req = urllib.request.Request(
-            "https://services.swpc.noaa.gov/text/daily-geomagnetic-indices.txt",
+            "https://www.hamqsl.com/solarxml.php",
             headers={"User-Agent": "DX-Monitor-PP2PB"},
         )
         with urllib.request.urlopen(req, timeout=15) as r:
-            lines = [ln.strip() for ln in r.read().decode("utf-8", errors="ignore").splitlines() if ln.strip()]
-        for ln in reversed(lines):
-            parts = ln.split()
-            if len(parts) >= 4 and parts[0].isdigit() and len(parts[0]) == 4:
-                a_val = parts[3]
-                if a_val.isdigit():
-                    solar["a"] = int(a_val)
-                    break
-    except Exception:
-        pass
+            xml_bytes = r.read()
+        root = ET.fromstring(xml_bytes)
+        sd = root.find("solardata")
+        if sd is not None:
+            def read_num(tag, as_int=True):
+                el = sd.find(tag)
+                if el is None or not el.text:
+                    return None
+                val = el.text.strip()
+                try:
+                    num = float(val)
+                    return int(round(num)) if as_int else round(num, 1)
+                except ValueError:
+                    return None
+
+            solar["sfi"] = read_num("solarflux", as_int=True)
+            solar["a"] = read_num("aindex", as_int=True)
+            solar["k"] = read_num("kindex", as_int=False)
+            solar["ssn"] = read_num("sunspots", as_int=True)
+    except Exception as e:
+        print(f"Aviso HamQSL: {e}")
+
+    # 2. Fallback NOAA (preenche apenas o que faltar)
+    used_noaa = False
+    if solar["k"] is None:
+        try:
+            k_data = fetch_json("https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json")
+            if k_data and len(k_data) > 1:
+                solar["k"] = round(float(k_data[-1][1]), 1)
+                used_noaa = True
+        except Exception:
+            pass
+    if solar["sfi"] is None:
+        try:
+            f_data = fetch_json("https://services.swpc.noaa.gov/json/f107_cm_flux.json")
+            if f_data:
+                flux = float(f_data[-1].get("flux", 0))
+                if flux > 0:
+                    solar["sfi"] = round(flux)
+                    used_noaa = True
+        except Exception:
+            pass
+    if solar["ssn"] is None:
+        try:
+            ssn_data = fetch_json("https://services.swpc.noaa.gov/json/solar-cycle/observed-solar-cycle-indices.json")
+            if ssn_data:
+                solar["ssn"] = round(float(ssn_data[-1].get("ssn", 0)))
+                used_noaa = True
+        except Exception:
+            pass
+    if solar["a"] is None:
+        try:
+            req = urllib.request.Request(
+                "https://services.swpc.noaa.gov/text/daily-geomagnetic-indices.txt",
+                headers={"User-Agent": "DX-Monitor-PP2PB"},
+            )
+            with urllib.request.urlopen(req, timeout=15) as r:
+                lines = [ln.strip() for ln in r.read().decode("utf-8", errors="ignore").splitlines() if ln.strip()]
+            for ln in reversed(lines):
+                parts = ln.split()
+                if len(parts) >= 4 and parts[0].isdigit() and len(parts[0]) == 4:
+                    a_val = parts[3]
+                    if a_val.isdigit():
+                        solar["a"] = int(a_val)
+                        used_noaa = True
+                        break
+        except Exception:
+            pass
+
+    if used_noaa and all(solar[k] is None for k in ("sfi", "k", "a", "ssn")):
+        solar["src"] = "NOAA"
+    elif used_noaa:
+        solar["src"] = "HamQSL+NOAA"
     return solar
 
 def fetch_pskreporter_spots():
@@ -207,7 +252,6 @@ def worker(name, host, port, default_mode, out_list, lock):
         s.settimeout(4)
         time.sleep(1)
         s.sendall((CALLSIGN + "\r\n").encode("ascii"))
-        # Nos clusters DX tradicionais, libera fluxo e puxa os últimos 50 spots na hora
         if default_mode == "AUTO":
             time.sleep(1)
             s.sendall(b"set/dx\r\n")
@@ -272,7 +316,6 @@ def main():
     for t in threads:
         t.join()
 
-    # Evita duplicatas causadas pelo comando sh/dx 50
     seen = {sp.get("uid") for sp in spots if sp.get("uid")}
     for sp in new_spots + pskr_spots:
         uid = sp.get("uid")
@@ -308,9 +351,9 @@ def main():
                     counts_by_ref[c2][m] += 1
 
     solar = get_solar()
-    for k, v in old_solar.items():
-        if solar.get(k) is None and v is not None:
-            solar[k] = v
+    for k in ("sfi", "k", "a", "ssn"):
+        if solar.get(k) is None and old_solar.get(k) is not None:
+            solar[k] = old_solar[k]
 
     payload = {
         "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -327,7 +370,7 @@ def main():
 
     with open(OUT_FILE, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False)
-    print(f"OK: SA={counts_by_ref['SA']['ALL']} (CW={counts_by_ref['SA']['CW']} FT={counts_by_ref['SA']['FT']} SSB={counts_by_ref['SA']['SSB']}) | SFI={solar.get('sfi')} K={solar.get('k')} A={solar.get('a')}")
+    print(f"OK: SA={counts_by_ref['SA']['ALL']} (CW={counts_by_ref['SA']['CW']} FT={counts_by_ref['SA']['FT']} SSB={counts_by_ref['SA']['SSB']}) | Solar={solar.get('src')} SFI={solar.get('sfi')} K={solar.get('k')} A={solar.get('a')} SSN={solar.get('ssn')}")
 
 if __name__ == "__main__":
     main()
